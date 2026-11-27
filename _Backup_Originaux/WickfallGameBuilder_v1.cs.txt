@@ -1,0 +1,398 @@
+#if UNITY_EDITOR
+using System.Collections.Generic;
+using System.IO;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using UnityEngine.Tilemaps;
+using Wickfall.Menu;
+
+/// <summary>
+/// Menu: Wickfall > Build Game Scene (Part 2)
+/// Builds Assets/Scenes/Game.unity (dark top-down dungeon) from Data/level_01.txt:
+///   Grid > Floor / Walls / Obstacles Tilemaps (walls + obstacles have colliders),
+///   Decor (torches, glows, windows, cobwebs - visual only), Markers (PlayerSpawn, Brazier - visual only).
+/// It also imports the sprites with pixel-art settings, creates the Tile assets in WickfallGame/Tiles
+/// and makes sure the scene is listed in Build Settings. It does NOT touch the MainMenu scene or scripts.
+/// There is no gameplay code in this part (player, enemies, wax, UI come later).
+/// </summary>
+public static class WickfallGameBuilder
+{
+    const float PixelsPerUnit = 76f;                       // 1 tile (76 px) = 1 Unity unit
+    const string GameScenePath = "Assets/Scenes/Game.unity";
+    const string MenuScenePath = "Assets/Scenes/MainMenu.unity";
+
+    // sorting orders (Part 3: put the player at 50 or more, or use your own Sorting Layers)
+    const int OrderFloor = 0, OrderWalls = 10, OrderWindows = 11, OrderTorches = 12, OrderCobwebs = 13,
+              OrderBrazier = 15, OrderObstacles = 20, OrderGlow = 25;
+
+    static string root;
+    static string[] map;      // map[0] = top row of the level
+    static int W, H;
+
+    [MenuItem("Wickfall/Build Game Scene (Part 2)")]
+    public static void Build()
+    {
+        root = FindRoot();
+
+        TextAsset levelFile = AssetDatabase.LoadAssetAtPath<TextAsset>(root + "/Data/level_01.txt");
+        if (levelFile == null)
+        {
+            Debug.LogError("Wickfall: level file not found: " + root + "/Data/level_01.txt");
+            return;
+        }
+        ParseMap(levelFile.text);
+
+        if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
+        if (!ConfirmOverwrite()) return;
+
+        AssetDatabase.Refresh();
+        ConfigureSprites();
+        Dictionary<string, TileBase> tiles = CreateTiles();
+
+        if (!AssetDatabase.IsValidFolder("Assets/Scenes")) AssetDatabase.CreateFolder("Assets", "Scenes");
+        Scene scene = EditorSceneManager.NewScene(NewSceneSetup.DefaultGameObjects, NewSceneMode.Single);
+
+        // 2D game: no directional light needed
+        GameObject dirLight = GameObject.Find("Directional Light");
+        if (dirLight != null) Object.DestroyImmediate(dirLight);
+
+        // ------------------------------------------------------------ Grid + Tilemaps
+        var gridGO = new GameObject("Grid", typeof(Grid));
+        gridGO.GetComponent<Grid>().cellSize = Vector3.one;
+
+        Tilemap floor = NewTilemap("Floor", gridGO.transform, OrderFloor, new Color(0.55f, 0.52f, 0.60f), false);
+        Tilemap walls = NewTilemap("Walls", gridGO.transform, OrderWalls, new Color(0.70f, 0.68f, 0.74f), true);
+        Tilemap obstacles = NewTilemap("Obstacles", gridGO.transform, OrderObstacles, new Color(0.80f, 0.78f, 0.85f), true);
+
+        Vector2 spawn = Vector2.zero, brazier = Vector2.zero;
+        bool hasSpawn = false, hasBrazier = false;
+
+        for (int row = 0; row < H; row++)
+        {
+            for (int col = 0; col < W; col++)
+            {
+                char c = Cell(col, row);
+                var pos = new Vector3Int(col, H - 1 - row, 0);
+
+                if (c == '#')
+                {
+                    walls.SetTile(pos, tiles["wall_brick"]);
+                    continue;
+                }
+
+                // floor under every non-wall cell (dirt for corridors, stone elsewhere)
+                bool dirt = c == ',';
+                bool shadow = Cell(col, row - 1) == '#';          // wall directly north -> darker floor
+                string floorName;
+                if (shadow) floorName = dirt ? "floor_dirt_shadow" : "floor_stone_shadow";
+                else
+                {
+                    bool alt = (col * 7 + row * 13) % 3 == 0;
+                    floorName = (dirt ? "floor_dirt_" : "floor_stone_") + (alt ? "b" : "a");
+                }
+                floor.SetTile(pos, tiles[floorName]);
+
+                switch (c)
+                {
+                    case 'p': obstacles.SetTile(pos, tiles["obstacle_pillar"]); break;
+                    case 'c': obstacles.SetTile(pos, tiles["obstacle_crate_large"]); break;
+                    case 'k': obstacles.SetTile(pos, tiles["obstacle_crate_small"]); break;
+                    case 'r': obstacles.SetTile(pos, tiles["obstacle_rubble"]); break;
+                    case 'S': spawn = CellCenter(col, row); hasSpawn = true; break;
+                    case 'B': brazier = CellCenter(col, row); hasBrazier = true; break;
+                }
+            }
+        }
+        floor.CompressBounds(); walls.CompressBounds(); obstacles.CompressBounds();
+
+        // ------------------------------------------------------------ Decor (visual only)
+        var decor = new GameObject("Decor").transform;
+        Transform torchesT = NewChild("Torches", decor);
+        Transform glowsT = NewChild("Glows", decor);
+        Transform windowsT = NewChild("Windows", decor);
+        Transform cobwebsT = NewChild("Cobwebs", decor);
+
+        Sprite[] torchFrames =
+        {
+            LoadSprite("Decor/light_torch_01"), LoadSprite("Decor/light_torch_02"), LoadSprite("Decor/light_torch_03")
+        };
+        Sprite glowSprite = LoadSprite("Decor/glow_soft");
+        Sprite windowSprite = LoadSprite("Decor/wall_window");
+        Sprite webSprite = LoadSprite("Decor/cobweb");
+
+        for (int row = 0; row < H; row++)
+        {
+            for (int col = 0; col < W; col++)
+            {
+                char c = Cell(col, row);
+                Vector2 center = CellCenter(col, row);
+
+                // torches / windows on wall cells that face a walkable cell to the south
+                if (c == '#' && IsOpen(Cell(col, row + 1)))
+                {
+                    if (col % 5 == 2)
+                    {
+                        GameObject t = NewSprite("Torch", torchesT, torchFrames[0], center, OrderTorches);
+                        var fl = t.AddComponent<SpriteFlicker>();   // existing script from the Main Menu: swaps flame frames
+                        fl.frames = torchFrames;
+                        NewGlow("TorchGlow", glowsT, glowSprite, center + new Vector2(0f, 0.25f), 5f,
+                                new Color(1f, 0.6f, 0.25f, 0.35f));
+                    }
+                    else if (col % 11 == 5)
+                    {
+                        NewSprite("Window", windowsT, windowSprite, center, OrderWindows);
+                    }
+                }
+
+                // cobwebs in inner top corners of rooms
+                if (c == '.' && Cell(col, row - 1) == '#')
+                {
+                    bool left = Cell(col - 1, row) == '#';
+                    bool right = Cell(col + 1, row) == '#';
+                    if (left || right)
+                    {
+                        Vector2 p = center + new Vector2(left ? 0.05f : -0.05f, 0.1f);
+                        GameObject web = NewSprite("Cobweb", cobwebsT, webSprite, p, OrderCobwebs);
+                        var sr = web.GetComponent<SpriteRenderer>();
+                        sr.flipX = right && !left;
+                        sr.color = new Color(1f, 1f, 1f, 0.55f);
+                    }
+                }
+            }
+        }
+
+        // ------------------------------------------------------------ Markers (no logic yet)
+        var markers = new GameObject("Markers").transform;
+
+        var spawnGO = new GameObject("PlayerSpawn");
+        spawnGO.transform.SetParent(markers, false);
+        if (hasSpawn) spawnGO.transform.position = spawn;
+        else Debug.LogWarning("Wickfall: no 'S' (player spawn) in level_01.txt");
+        TrySetIcon(spawnGO, "sv_label_3");
+
+        if (hasBrazier)
+        {
+            GameObject braz = NewSprite("Brazier", markers, LoadSprite("Decor/brazier_lit"), brazier, OrderBrazier);
+            NewGlow("BrazierGlow", braz.transform, glowSprite, brazier, 7f, new Color(1f, 0.55f, 0.2f, 0.45f));
+        }
+        else Debug.LogWarning("Wickfall: no 'B' (brazier) in level_01.txt");
+
+        // ------------------------------------------------------------ Camera (static, no follow script yet)
+        Camera cam = Camera.main;
+        if (cam != null)
+        {
+            cam.orthographic = true;
+            cam.orthographicSize = 5.5f;
+            cam.clearFlags = CameraClearFlags.SolidColor;
+            cam.backgroundColor = new Color(0.02f, 0.015f, 0.03f);
+            Vector2 camPos = hasSpawn ? spawn : new Vector2(W * 0.5f, H * 0.5f);
+            cam.transform.position = new Vector3(camPos.x, camPos.y, -10f);
+        }
+
+        // ------------------------------------------------------------ save + build settings
+        EditorSceneManager.SaveScene(scene, GameScenePath);
+        AddToBuildSettings();
+        AssetDatabase.SaveAssets();
+        Selection.activeGameObject = gridGO;
+
+        Debug.Log("Wickfall: Game scene built -> " + GameScenePath + " (" + W + "x" + H + " tiles). Press Play from MainMenu or open it directly.");
+    }
+
+    // ================================================================== level helpers
+    static void ParseMap(string text)
+    {
+        var lines = new List<string>();
+        foreach (string raw in text.Split('\n'))
+        {
+            string l = raw.TrimEnd('\r');
+            if (l.Length > 0) lines.Add(l);
+        }
+        H = lines.Count;
+        W = 0;
+        foreach (string l in lines) if (l.Length > W) W = l.Length;
+        map = lines.ToArray();
+    }
+
+    /// <summary>Character at (col,row); anything outside the map counts as wall.</summary>
+    static char Cell(int col, int row)
+    {
+        if (row < 0 || row >= H || col < 0 || col >= map[row].Length) return '#';
+        return map[row][col];
+    }
+
+    static bool IsOpen(char c) { return c != '#' && c != ' '; }
+
+    static Vector2 CellCenter(int col, int row) { return new Vector2(col + 0.5f, H - 1 - row + 0.5f); }
+
+    // ================================================================== scene helpers
+    static Tilemap NewTilemap(string name, Transform parent, int order, Color tint, bool solid)
+    {
+        var go = new GameObject(name, typeof(Tilemap), typeof(TilemapRenderer));
+        go.transform.SetParent(parent, false);
+        go.GetComponent<Tilemap>().color = tint;
+        go.GetComponent<TilemapRenderer>().sortingOrder = order;
+
+        if (solid)
+        {
+            // static body + tilemap collider merged into one composite collider (cheap, no seams)
+            var rb = go.AddComponent<Rigidbody2D>();
+            rb.bodyType = RigidbodyType2D.Static;
+            var col = go.AddComponent<TilemapCollider2D>();
+            var comp = go.AddComponent<CompositeCollider2D>();
+            comp.geometryType = CompositeCollider2D.GeometryType.Polygons;
+#if UNITY_2022_2_OR_NEWER
+            col.compositeOperation = Collider2D.CompositeOperation.Merge;
+#else
+            col.usedByComposite = true;
+#endif
+        }
+        return go.GetComponent<Tilemap>();
+    }
+
+    static Transform NewChild(string name, Transform parent)
+    {
+        var go = new GameObject(name);
+        go.transform.SetParent(parent, false);
+        return go.transform;
+    }
+
+    static GameObject NewSprite(string name, Transform parent, Sprite sprite, Vector2 pos, int order)
+    {
+        var go = new GameObject(name, typeof(SpriteRenderer));
+        go.transform.SetParent(parent, false);
+        go.transform.position = pos;
+        var sr = go.GetComponent<SpriteRenderer>();
+        sr.sprite = sprite;
+        sr.sortingOrder = order;
+        return go;
+    }
+
+    static void NewGlow(string name, Transform parent, Sprite glow, Vector2 pos, float sizeInUnits, Color color)
+    {
+        GameObject go = NewSprite(name, parent, glow, pos, OrderGlow);
+        var sr = go.GetComponent<SpriteRenderer>();
+        sr.color = color;
+        if (glow != null)
+        {
+            float natural = glow.rect.width / glow.pixelsPerUnit;
+            go.transform.localScale = Vector3.one * (sizeInUnits / natural);
+        }
+    }
+
+    static void TrySetIcon(GameObject go, string iconName)
+    {
+        GUIContent content = EditorGUIUtility.IconContent(iconName);
+        if (content != null && content.image is Texture2D tex) EditorGUIUtility.SetIconForObject(go, tex);
+    }
+
+    // ================================================================== assets
+    static string FindRoot()
+    {
+        foreach (string guid in AssetDatabase.FindAssets("WickfallGameBuilder t:MonoScript"))
+        {
+            string p = AssetDatabase.GUIDToAssetPath(guid);
+            if (p.EndsWith("WickfallGameBuilder.cs"))
+                return Path.GetDirectoryName(Path.GetDirectoryName(p)).Replace('\\', '/');
+        }
+        return "Assets/WickfallGame";
+    }
+
+    static Sprite LoadSprite(string relativeName)
+    {
+        string path = root + "/Sprites/" + relativeName + ".png";
+        Sprite s = AssetDatabase.LoadAssetAtPath<Sprite>(path);
+        if (s == null) Debug.LogError("Wickfall: sprite not found: " + path);
+        return s;
+    }
+
+    /// <summary>Pixel-art import settings for the sprites of THIS folder only (Main Menu sprites are not touched).</summary>
+    static void ConfigureSprites()
+    {
+        foreach (string guid in AssetDatabase.FindAssets("t:Texture2D", new[] { root + "/Sprites" }))
+        {
+            string path = AssetDatabase.GUIDToAssetPath(guid);
+            var imp = AssetImporter.GetAtPath(path) as TextureImporter;
+            if (imp == null) continue;
+
+            imp.textureType = TextureImporterType.Sprite;
+            imp.spriteImportMode = SpriteImportMode.Single;
+            imp.spritePixelsPerUnit = PixelsPerUnit;
+            imp.mipmapEnabled = false;
+            imp.alphaIsTransparency = true;
+            imp.wrapMode = TextureWrapMode.Clamp;
+            imp.textureCompression = TextureImporterCompression.Uncompressed;
+            imp.filterMode = Path.GetFileNameWithoutExtension(path) == "glow_soft" ? FilterMode.Bilinear : FilterMode.Point;
+            imp.SaveAndReimport();
+        }
+    }
+
+    static Dictionary<string, TileBase> CreateTiles()
+    {
+        string dir = root + "/Tiles";
+        if (!AssetDatabase.IsValidFolder(dir)) AssetDatabase.CreateFolder(root, "Tiles");
+
+        var d = new Dictionary<string, TileBase>();
+        string[] floors =
+        {
+            "floor_stone_a", "floor_stone_b", "floor_stone_shadow",
+            "floor_dirt_a", "floor_dirt_b", "floor_dirt_shadow"
+        };
+        foreach (string n in floors) d[n] = MakeTile(dir, n, "Environment/" + n, Tile.ColliderType.None);
+
+        d["wall_brick"] = MakeTile(dir, "wall_brick", "Environment/wall_brick", Tile.ColliderType.Grid);
+
+        string[] obs = { "obstacle_pillar", "obstacle_crate_large", "obstacle_crate_small", "obstacle_rubble" };
+        foreach (string n in obs) d[n] = MakeTile(dir, n, "Environment/" + n, Tile.ColliderType.Grid);
+        return d;
+    }
+
+    /// <summary>Creates the Tile asset, or updates it in place so existing references keep working.</summary>
+    static TileBase MakeTile(string dir, string name, string spritePath, Tile.ColliderType collider)
+    {
+        string path = dir + "/" + name + ".asset";
+        var tile = AssetDatabase.LoadAssetAtPath<Tile>(path);
+        bool isNew = tile == null;
+        if (isNew) tile = ScriptableObject.CreateInstance<Tile>();
+
+        tile.sprite = LoadSprite(spritePath);
+        tile.colliderType = collider;
+
+        if (isNew) AssetDatabase.CreateAsset(tile, path);
+        else EditorUtility.SetDirty(tile);
+        return tile;
+    }
+
+    // ================================================================== scene / build settings
+    /// <summary>Only asks when Game.unity already contains more than the default Camera + Light.</summary>
+    static bool ConfirmOverwrite()
+    {
+        if (!File.Exists(GameScenePath)) return true;
+
+        Scene existing = EditorSceneManager.OpenScene(GameScenePath, OpenSceneMode.Single);
+        if (existing.GetRootGameObjects().Length <= 2) return true;   // empty placeholder from the Main Menu builder
+
+        return EditorUtility.DisplayDialog(
+            "Wickfall - Build Game Scene",
+            "Assets/Scenes/Game.unity already contains objects.\nRebuilding replaces the whole scene (manual changes will be lost).",
+            "Rebuild", "Cancel");
+    }
+
+    static void AddToBuildSettings()
+    {
+        var list = new List<EditorBuildSettingsScene>(EditorBuildSettings.scenes);
+        int index = list.FindIndex(s => s.path == GameScenePath);
+        if (index >= 0)
+        {
+            list[index] = new EditorBuildSettingsScene(GameScenePath, true);
+        }
+        else
+        {
+            int insertAt = (list.Count > 0 && list[0].path == MenuScenePath) ? 1 : list.Count;
+            list.Insert(insertAt, new EditorBuildSettingsScene(GameScenePath, true));
+        }
+        EditorBuildSettings.scenes = list.ToArray();
+    }
+}
+#endif

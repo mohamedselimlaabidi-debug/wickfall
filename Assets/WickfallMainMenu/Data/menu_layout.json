@@ -1,0 +1,181 @@
+{
+ "referenceWidth": 960,
+ "referenceHeight": 540,
+ "grid": {
+  "wallSprite": "tile_brick_wall",
+  "floorSprites": [
+   "tile_stone_floor_a",
+   "tile_stone_floor_b"
+  ],
+  "cols": 19,
+  "wallW": 76,
+  "wallH": 75,
+  "wallRows": 5,
+  "floorW": 76,
+  "floorH": 76,
+  "floorRows": 3,
+  "dim": 0.38
+ },
+ "ui": {
+  "logoSprite": "logo_wickfall",
+  "logoTop": 26,
+  "logoScale": 1.0,
+  "panelTop": 220,
+  "panelW": 224,
+  "panelH": 254,
+  "padTop": 22,
+  "btnW": 164,
+  "btnH": 45,
+  "btnGap": 10,
+  "cursorSprite": "light_candle_01",
+  "cursorX": -128,
+  "labels": [
+   "Play",
+   "Continue",
+   "Options",
+   "Exit"
+  ]
+ },
+ "items": [
+  {
+   "id": "cobweb_left",
+   "sprite": "cobweb",
+   "x": -420,
+   "y": 0,
+   "scale": 2,
+   "pivotTop": true,
+   "alpha": 0.4
+  },
+  {
+   "id": "cobweb_right",
+   "sprite": "cobweb",
+   "x": 420,
+   "y": 0,
+   "scale": 2,
+   "pivotTop": true,
+   "flipX": true,
+   "alpha": 0.4
+  },
+  {
+   "id": "arch_left",
+   "sprite": "wall_arch_a",
+   "x": -405,
+   "y": 395,
+   "scale": 2
+  },
+  {
+   "id": "arch_right",
+   "sprite": "wall_arch_b",
+   "x": 420,
+   "y": 395,
+   "scale": 2
+  },
+  {
+   "id": "window",
+   "sprite": "wall_window",
+   "x": -235,
+   "y": 330,
+   "scale": 2
+  },
+  {
+   "id": "torch_left",
+   "sprite": "light_torch_01",
+   "x": -440,
+   "y": 285,
+   "scale": 1,
+   "frames": [
+    "light_torch_01",
+    "light_torch_02",
+    "light_torch_03"
+   ],
+   "glowDy": -56,
+   "glowSize": 210,
+   "glowAlpha": 0.55
+  },
+  {
+   "id": "torch_right",
+   "sprite": "light_torch_02",
+   "x": 440,
+   "y": 285,
+   "scale": 1,
+   "frames": [
+    "light_torch_01",
+    "light_torch_02",
+    "light_torch_03"
+   ],
+   "glowDy": -56,
+   "glowSize": 210,
+   "glowAlpha": 0.55
+  },
+  {
+   "id": "candle_floor_a",
+   "sprite": "light_candle_05",
+   "x": -300,
+   "y": 470,
+   "scale": 1,
+   "glowDy": -48,
+   "glowSize": 110,
+   "glowAlpha": 0.45
+  },
+  {
+   "id": "candle_floor_b",
+   "sprite": "light_candle_03",
+   "x": -350,
+   "y": 486,
+   "scale": 1,
+   "glowDy": -38,
+   "glowSize": 90,
+   "glowAlpha": 0.4
+  },
+  {
+   "id": "brazier",
+   "sprite": "brazier_lit",
+   "x": 408,
+   "y": 475,
+   "scale": 1,
+   "glowDy": -52,
+   "glowSize": 250,
+   "glowAlpha": 0.5
+  },
+  {
+   "id": "golem",
+   "sprite": "golem_large",
+   "x": 255,
+   "y": 442,
+   "scale": 2,
+   "glowDy": -175,
+   "glowSize": 170,
+   "glowAlpha": 0.45
+  },
+  {
+   "id": "golem_candle_a",
+   "sprite": "light_candle_01",
+   "x": 160,
+   "y": 458,
+   "scale": 1,
+   "glowDy": -40,
+   "glowSize": 80,
+   "glowAlpha": 0.4
+  },
+  {
+   "id": "golem_candle_b",
+   "sprite": "light_candle_02",
+   "x": 352,
+   "y": 462,
+   "scale": 1,
+   "glowDy": -46,
+   "glowSize": 90,
+   "glowAlpha": 0.4
+  },
+  {
+   "id": "golem_candle_c",
+   "sprite": "light_candle_04",
+   "x": 190,
+   "y": 488,
+   "scale": 1,
+   "glowDy": -34,
+   "glowSize": 80,
+   "glowAlpha": 0.38
+  }
+ ]
+}
