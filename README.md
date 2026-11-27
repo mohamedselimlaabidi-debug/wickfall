@@ -5,8 +5,7 @@
   présence de tous les sprites/sons utilisés, niveau accessible du spawn au brasero final (Python).
 - Les **scènes, prefabs, tiles et tilemaps sont générés automatiquement par un script d'éditeur** à la première ouverture (pas de clic).
   Je n'ai pas écrit les fichiers .unity/.prefab à la main, car sans Unity pour les valider c'est le moyen le plus sûr de livrer une scène corrompue.
-- `Packages/` et la plupart de `ProjectSettings/` ne sont **pas** fournis : je ne connais pas les versions de paquets de Unity 6.6 et je ne veux pas en inventer.
-  Seul `ProjectSettings/ProjectVersion.txt` (6000.6.7f1, donnée par vous) est présent ; Unity crée le reste à l'ouverture.
+- `Packages/manifest.json`, `Packages/packages-lock.json` et plusieurs fichiers `ProjectSettings/` sont inclus. Unity peut générer ou compléter d'autres fichiers à l'ouverture ; le projet n'a toutefois pas été vérifié dans Unity.
 
 ## Deux façons de l'utiliser
 **A) (recommandé, le plus sûr) dans votre projet actuel, déjà fonctionnel en 6.6.7f1**
